@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Market Basket Recommender</title>
+  <style>
+    :root {
+      --bg: #0b1220; --panel: #111a2b; --muted: #90a4b4; --text: #e8eef6;
+      --accent: #5cc8ff; --accent-2: #a2ff9a; --danger: #ff6b6b; --ring: rgba(92,200,255,.35);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(1200px 600px at 70% -10%, rgba(92,200,255,.06), transparent),
+        radial-gradient(800px 400px at 10% 10%, rgba(162,255,154,.06), transparent),
+        var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      line-height: 1.5;
+    }
+    .container { max-width: 1100px; margin: 0 auto; padding: 32px 20px 60px; }
+    header { display:flex; align-items:center; gap:14px; margin-bottom:20px; }
+    .logo { width: 44px; height:44px; border-radius:12px; background: linear-gradient(135deg, var(--accent), #7fd3ff); box-shadow: 0 10px 30px rgba(92,200,255,.35); }
+    h1 { font-size: clamp(1.4rem, 2.4vw, 2rem); margin:0; letter-spacing:.2px; }
+    .sub { color: var(--muted); margin-top: 4px; font-size: .98rem; }
+
+    .panel {
+      background: linear-gradient(180deg, rgba(255,255,255,.02), transparent), var(--panel);
+      border: 1px solid rgba(255,255,255,.06);
+      border-radius: 18px; padding: 18px;
+      box-shadow: 0 10px 40px rgba(0,0,0,.25);
+    }
+
+    .controls { display: grid; grid-template-columns: 1fr auto; gap:12px; align-items: center; }
+    .input {
+      width: 100%; background:#0e1726; color: var(--text); border:1px solid rgba(255,255,255,.08);
+      padding: 12px 14px; border-radius: 12px; outline: none; font-size: 1rem; transition: border-color .2s, box-shadow .2s;
+    }
+    .input:focus { border-color: var(--accent); box-shadow: 0 0 0 6px var(--ring); }
+    .btn {
+      background: linear-gradient(180deg, #69d2ff, #36b9ff); color:#082033; border:none; padding: 12px 18px;
+      border-radius: 12px; font-weight: 700; cursor:pointer; letter-spacing:.3px;
+    }
+    .btn:disabled { filter: grayscale(.2) brightness(.8); cursor:not-allowed; }
+
+    .hint { margin-top:10px; color: var(--muted); font-size: .92rem; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap:16px; margin-top:20px; }
+    .card { background: #0d1626; border:1px solid rgba(255,255,255,.06); border-radius:16px; overflow:hidden; display:flex; flex-direction:column; }
+    .imgwrap { aspect-ratio: 16 / 11; background: #0b1322; display:grid; place-items:center; overflow:hidden; }
+    .imgwrap img { width:100%; height:100%; object-fit:cover; }
+    .meta { padding: 12px 14px; display:flex; flex-direction:column; gap:8px; }
+    .title { font-weight:700; letter-spacing:.2px; }
+    .scores { display:flex; gap:10px; flex-wrap:wrap; }
+    .pill { font-size:.82rem; padding:6px 8px; border-radius:999px; background: rgba(162,255,154,.08); color: var(--accent-2); border:1px solid rgba(162,255,154,.25); }
+    .lift { background: rgba(92,200,255,.08); color: var(--accent); border-color: rgba(92,200,255,.25); }
+
+    .row { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+    .small { font-size:.88rem; color: var(--muted); }
+    .status { margin-top: 12px; font-size: .95rem; }
+    .status.error { color: var(--danger); }
+
+    /* Feedback form */
+    .fbform .input { resize: vertical; }
+    .sr-only { position:absolute; left:-10000px; width:1px; height:1px; overflow:hidden; }
+
+    footer { margin-top: 40px; color: var(--muted); font-size: .86rem; text-align:center; }
+    code.inline { background: #0a1220; border:1px solid rgba(255,255,255,.06); padding:2px 6px; border-radius:6px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="logo" aria-hidden="true"></div>
+      <div>
+        <h1>Market Basket Recommender</h1>
+        <div class="sub">Type one product (e.g., <em>whole milk</em>) or a comma-separated basket (e.g., <em>bread, butter</em>).</div>
+      </div>
+    </header>
+
+    <!-- Search / Recommend -->
+    <section class="panel" aria-labelledby="searchLabel">
+      <div class="controls">
+        <input id="q" class="input" placeholder="e.g., whole milk  or  bread, butter" aria-label="Product or basket" />
+        <button id="go" class="btn">Recommend</button>
+      </div>
+      <div class="hint">
+        API endpoints used: <code class="inline">/recommendations</code> • <code class="inline">/items</code> • <code class="inline">/health</code>
+      </div>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- Results -->
+    <section class="panel" style="margin-top:18px">
+      <div class="row">
+        <div class="small">Top Recommendations</div>
+        <div class="small" id="summary"></div>
+      </div>
+      <div id="grid" class="grid" aria-live="polite"></div>
+    </section>
+
+    <!-- Feedback Form -->
+    <section class="panel" style="margin-top:18px">
+      <h2 style="margin:0 0 10px 0; font-size:1.1rem">Leave Feedback</h2>
+      <form id="fbForm" class="fbform" novalidate>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px">
+          <label class="sr-only" for="fbName">Your name (optional)</label>
+          <input id="fbName" class="input" placeholder="Your name (optional)" aria-label="Your name">
+
+          <label class="sr-only" for="fbEmail">Email (optional)</label>
+          <input id="fbEmail" class="input" placeholder="Email (optional)" aria-label="Email (optional)" type="email">
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr auto;gap:12px;margin-bottom:10px">
+          <label class="sr-only" for="fbMessage">Message</label>
+          <textarea id="fbMessage" class="input" placeholder="Your message…" aria-label="Message" rows="3" required></textarea>
+
+          <label class="sr-only" for="fbRating">Rating (optional)</label>
+          <select id="fbRating" class="input" aria-label="Rating (optional)">
+            <option value="">Rating</option>
+            <option value="5">★★★★★ (5)</option>
+            <option value="4">★★★★☆ (4)</option>
+            <option value="3">★★★☆☆ (3)</option>
+            <option value="2">★★☆☆☆ (2)</option>
+            <option value="1">★☆☆☆☆ (1)</option>
+          </select>
+        </div>
+
+        <!-- Honeypot field for bots (hidden for real users) -->
+        <input id="fbWebsite" name="website" type="text" style="display:none" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+        <div style="display:flex;gap:10px;align-items:center">
+          <button id="fbSend" type="submit" class="btn">Send Feedback</button>
+          <span id="fbStatus" class="small" aria-live="polite"></span>
+        </div>
+      </form>
+    </section>
+
+    <footer>
+      <p>Static client calling <code class="inline">/recommendations</code> and <code class="inline">/feedback</code>. Images load from your API if provided.</p>
+    </footer>
+  </div>
+
+  <script>
+    // ========================= CONFIG =========================
+    // If your API is same-origin (recommended), leave this as empty string "".
+    // Otherwise set to e.g. "https://your-api.example.com"
+    const API_BASE = "";
+
+    // Build a URL against API_BASE (or same-origin if blank)
+    function apiUrl(path) {
+      const base = API_BASE ? API_BASE.replace(/\/$/, "") : window.location.origin;
+      return base + path;
+    }
+
+    // ===================== UI & HELPERS ======================
+    const el = (sel) => document.querySelector(sel);
+    const q = el('#q');
+    const go = el('#go');
+    const grid = el('#grid');
+    const status = el('#status');
+    const summary = el('#summary');
+
+    function fmtPct(x){ return (x==null||Number.isNaN(x)) ? '—' : (x*100).toFixed(1)+'%'; }
+    function fmtNum(x){ return (x==null||Number.isNaN(x)) ? '—' : Number(x).toFixed(2); }
+    function toTitle(s){ return (s || '').replace(/\b\w/g, ch => ch.toUpperCase()); }
+
+    function placeholderSVG(label){
+      const initials=(label||'?').trim().split(/\s+/).map(s=>s[0]).slice(0,2).join('').toUpperCase();
+      return `<svg width="100%" height="100%" viewBox="0 0 400 275" role="img" aria-label="No image">
+        <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0%" stop-color="#14314c"/><stop offset="100%" stop-color="#0e2236"/></linearGradient></defs>
+        <rect width="400" height="275" fill="url(#g)" />
+        <g fill="#5cc8ff" font-size="80" font-weight="700" text-anchor="middle" dominant-baseline="middle">
+          <text x="200" y="140">${initials}</text>
+        </g></svg>`;
+    }
+
+    function card(item){
+      const name = item.name || item.product || 'Item';
+      const img = item.image_url || '';
+      const conf = item.confidence ?? item.conf ?? item.score;
+      const lift = item.lift;
+
+      const wrapper = document.createElement('article');
+      wrapper.className='card';
+      wrapper.innerHTML = `
+        <div class="imgwrap">${img ? `<img src="${img}" alt="${name}" loading="lazy"/>` : placeholderSVG(name)}</div>
+        <div class="meta">
+          <div class="title" title="${name}">${toTitle(name)}</div>
+          <div class="scores">
+            <span class="pill" title="Confidence">Confidence: ${fmtPct(conf)}</span>
+            <span class="pill lift" title="Lift">Lift: ${fmtNum(lift)}</span>
+          </div>
+        </div>`;
+      return wrapper;
+    }
+
+    function setStatus(msg, isError=false){
+      status.textContent = msg || '';
+      status.className = 'status' + (isError ? ' error' : '');
+    }
+
+    function setLoading(on){
+      go.disabled = on; q.disabled = on;
+      setStatus(on ? 'Fetching recommendations…' : '');
+    }
+
+    function setResults(items, ctx){
+      grid.innerHTML = '';
+      if (!items || !items.length){
+        summary.textContent = '';
+        setStatus('No recommendations found for ' + ctx + '.');
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      items.forEach(i => frag.appendChild(card(i)));
+      grid.appendChild(frag);
+      summary.textContent = `${items.length} item(s) for ${ctx}`;
+      setStatus('');
+    }
+
+    // ---------- API helpers ----------
+    async function apiHealth(){
+      const res = await fetch(apiUrl('/health'), { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) throw new Error(`Health HTTP ${res.status}`);
+      return res.json();
+    }
+
+    async function resolveProductName(input) {
+      // Ask backend for known items containing the text; improves UX (e.g., "milk" -> "whole milk")
+      const url = new URL(apiUrl('/items'));
+      url.searchParams.set('q', input);
+      const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) return null;
+      const items = await res.json();
+      if (!Array.isArray(items) || items.length === 0) return null;
+
+      const q = input.toLowerCase();
+      const exact = items.find(i => i.toLowerCase() === q);
+      if (exact) return exact;
+      const starts = items.find(i => i.toLowerCase().startsWith(q));
+      if (starts) return starts;
+      return items[0];
+    }
+
+    async function fetchRecommendations(input){
+      const trimmed = (input || '').trim();
+      if (!trimmed) throw new Error('Please enter a product or basket.');
+      const isBasket = trimmed.includes(',');
+
+      let productToUse = trimmed;
+      if (!isBasket) {
+        const resolved = await resolveProductName(trimmed);
+        if (resolved) productToUse = resolved;
+      }
+
+      const url = new URL(apiUrl('/recommendations'));
+      if (isBasket) url.searchParams.set('basket', trimmed);
+      else url.searchParams.set('product', productToUse);
+
+      const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const list = data.recommendations || [];
+      const ctx = isBasket ? `basket [${(data.basket || trimmed).toString()}]` : `“${data.product || productToUse}”`;
+      return { list, ctx };
+    }
+
+    async function run(){
+      const input = q.value;
+      try{
+        setLoading(true);
+        const { list, ctx } = await fetchRecommendations(input);
+        setResults(list, ctx);
+      } catch(err){
+        console.error(err);
+        setStatus(`Request failed: ${err.message}. Check that the backend is running and reachable.`, true);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    go.addEventListener('click', run);
+    q.addEventListener('keydown', e => { if(e.key === 'Enter') run(); });
+
+    // ---------- Feedback wiring ----------
+    const fbForm = document.querySelector('#fbForm');
+    const fbName = document.querySelector('#fbName');
+    const fbEmail = document.querySelector('#fbEmail');
+    const fbMessage = document.querySelector('#fbMessage');
+    const fbRating = document.querySelector('#fbRating');
+    const fbWebsite = document.querySelector('#fbWebsite'); // honeypot
+    const fbStatus = document.querySelector('#fbStatus');
+    const fbSend = document.querySelector('#fbSend');
+
+    function setFbStatus(msg, error=false){
+      fbStatus.textContent = msg || '';
+      fbStatus.style.color = error ? 'var(--danger)' : 'var(--muted)';
+    }
+
+    async function postJSON(path, obj){
+      const res = await fetch(apiUrl(path), {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        body: JSON.stringify(obj)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }
+
+    fbForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setFbStatus('');
+      const message = (fbMessage.value || '').trim();
+      if (message.length < 5){
+        setFbStatus('Please enter at least 5 characters.', true);
+        fbMessage.focus();
+        return;
+      }
+      const payload = {
+        name: fbName.value || '',
+        email: fbEmail.value || null,
+        message,
+        rating: fbRating.value ? Number(fbRating.value) : null,
+        website: fbWebsite.value || '' // honeypot
+      };
+      try{
+        fbSend.disabled = true;
+        await postJSON('/feedback', payload);
+        setFbStatus('Thanks! Your feedback was sent ✓');
+        fbMessage.value = ''; fbRating.value = ''; // clear main fields
+      } catch(err){
+        console.error(err);
+        setFbStatus('Could not send feedback. Please try again later.', true);
+      } finally {
+        fbSend.disabled = false;
+      }
+    });
+
+    // Accessibility: focus the input on load + health check
+    window.addEventListener('DOMContentLoaded', async () => {
+      q.focus();
+      try{
+        const h = await apiHealth();
+        setStatus(`Connected ✓  rules=${h.rules}, items=${h.items}, dataset=${h.dataset}`);
+      } catch(e){
+        setStatus('Backend not reachable yet. Start the server and reload this page.', true);
+      }
+    });
+  </script>
+</body>
+</html>
